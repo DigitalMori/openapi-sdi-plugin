@@ -13,7 +13,8 @@ from app.core.permissions import require_permission
 from app.core.security import decrypt_sensitive_dict
 from app.services.store_settings import IStoreSettingsProvider, get_store_settings_provider
 
-from .client import EMAIL_TAKEN, FISCAL_ID_ALREADY_YOURS, FISCAL_ID_TAKEN_ELSEWHERE, BusinessRegistry, OpenapiSdiError
+from .client import BusinessRegistry, OpenapiSdiError
+from .errors import user_message
 from .registration import RegistrationNotPossible, RegistrationService, registration_defaults
 
 PERMISSION = "settings:manage"
@@ -48,19 +49,8 @@ def _registry_view(registry: Optional[BusinessRegistry]) -> Optional[Dict[str, A
 
 
 def _openapi_error(exc: OpenapiSdiError) -> HTTPException:
-    messages = {
-        FISCAL_ID_TAKEN_ELSEWHERE: _("This VAT number is already registered by another Openapi account."),
-        FISCAL_ID_ALREADY_YOURS: _("This VAT number is already registered on your Openapi account."),
-        EMAIL_TAKEN: _("This email address is already used by another Openapi configuration."),
-    }
-    if exc.status == 401 or exc.status == 403:
-        detail = _("Openapi refused the access token: check it and its SDI scopes.")
-    elif exc.status is None:
-        detail = _("Openapi is not reachable. Try again in a few minutes.")
-    else:
-        detail = messages.get(exc.code) or _("Openapi answered: {message}").format(message=exc.message)
     code = status.HTTP_409_CONFLICT if exc.status == 409 else status.HTTP_502_BAD_GATEWAY
-    return HTTPException(status_code=code, detail=detail)
+    return HTTPException(status_code=code, detail=user_message(exc))
 
 
 def _not_possible(exc: RegistrationNotPossible) -> HTTPException:

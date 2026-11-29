@@ -81,7 +81,7 @@ def test_token_is_encrypted_at_rest_and_masked(enabled, db_session):
     assert {f["key"] for f in read["fields"]} == {TOKEN_KEY, SANDBOX_KEY, FISCAL_ID_KEY}
 
     from app.core.collaborators import einvoice_transmitters_for
-    assert einvoice_transmitters_for(db_session) == []  # configured, but no transmitter before step B1
+    assert [t.transmitter_id for t in einvoice_transmitters_for(db_session)] == [PLUGIN_ID]  # offered once configured
 
 
 # ---- A3: HTTP client (httpx.MockTransport: no network) ---------------------------------------------
@@ -247,3 +247,99 @@ def test_page_is_served(enabled):
     res = TestClient(app, headers=ADMIN_HEADERS).get(PAGE_URL)
     assert res.status_code == 200, res.text[:300]
     assert 'id="osdiRegisterForm"' in res.text and "/api/v1/plugins/openapi_sdi" in res.text
+
+
+# ---- B1: sending -------------------------------------------------------------------------------------
+from app.plugins.openapi_sdi.transmitter import EInvoiceSendError, OpenapiSdiTransmitter  # noqa: E402
+from app.services.einvoicing.interfaces import EInvoiceDocument  # noqa: E402
+from tests.test_einvoicing import SELLER, _invoice, customer, product  # noqa: E402,F401  (fixtures)
+
+XML = b'<?xml version="1.0" encoding="UTF-8"?><p:FatturaElettronica versione="FPR12"/>'
+DOCUMENT = EInvoiceDocument(filename="IT00743110157_00001.xml", content=XML, format_id="FPR12")
+INVOICE_UUID = "cb1e9d7b-a7f5-49f4-8abb-9111467891fd"
+
+
+def _transmitter(handler, sandbox=True):
+    calls = []
+
+    def record(request):
+        calls.append(request)
+        return handler(request)
+
+    config = OpenapiSdiConfig(token="tok-test", sandbox=sandbox, fiscal_id="00743110157")
+    return OpenapiSdiTransmitter(config, OpenapiSdiClient(config, transport=httpx.MockTransport(record))), calls
+
+
+def test_send_posts_the_raw_xml_and_keeps_the_uuid():
+    transmitter, calls = _transmitter(lambda r: httpx.Response(200, json={"success": True, "data": {"uuid": INVOICE_UUID}}))
+    assert transmitter.send(DOCUMENT).transmission_id == INVOICE_UUID
+    (request,) = calls
+    assert request.method == "POST" and str(request.url) == f"{SANDBOX_URL}/invoices"
+    assert request.headers["Content-Type"] == "application/xml" and request.content == XML
+    assert request.headers["Authorization"] == "Bearer tok-test"
+
+
+def test_production_sends_to_the_production_host():
+    transmitter, calls = _transmitter(lambda r: httpx.Response(200, json={"success": True, "data": {"uuid": "u"}}), sandbox=False)
+    transmitter.send(DOCUMENT)
+    assert str(calls[0].url) == f"{PRODUCTION_URL}/invoices"
+    assert transmitter.display_name == "Openapi SDI"
+
+
+@pytest.mark.parametrize("status_code, body, expected", [
+    (422, {"success": False, "message": "Parsing error: malformed XML", "error": "802"}, "malformed XML"),
+    (400, {"success": False, "message": "codice_destinatario: This value should not be blank.", "error": 230}, "codice_destinatario"),
+    (402, {"success": False, "message": "Insufficient Credit in Wallet", "error": 611}, "credit"),
+    (401, {"success": False, "message": "Unauthorized"}, "access token"),
+    (200, {"success": True, "data": {}}, "uuid"),
+])
+def test_send_failures_are_clear_errors(status_code, body, expected):
+    transmitter, _ = _transmitter(lambda r: httpx.Response(status_code, json=body))
+    with pytest.raises(EInvoiceSendError) as err:
+        transmitter.send(DOCUMENT)
+    assert expected in str(err.value)
+    assert err.value.status_code == 502
+
+
+@pytest.fixture
+def openapi_transmitter(monkeypatch):
+    """The core sends through the Openapi transmitter, whose answers come from ``state.handler``."""
+    import app.core.collaborators as collaborators
+
+    class State:
+        handler = staticmethod(lambda r: httpx.Response(200, json={"success": True, "data": {"uuid": INVOICE_UUID}}))
+
+    transmitter, calls = _transmitter(lambda r: State.handler(r))
+    State.calls = calls
+    monkeypatch.setattr(collaborators, "einvoice_transmitters_for", lambda session: [transmitter])
+    return State
+
+
+@pytest.fixture
+def seller():
+    admin = TestClient(app, headers=ADMIN_HEADERS)
+    res = admin.put(f"{API}/settings", json={
+        "store_name": "ZenShop", "tax_settings": {"store_vat_number": "00743110157"},
+        "einvoice_settings": {**SELLER, "transmitter": PLUGIN_ID},
+    })
+    assert res.status_code == 200, res.text
+    return admin
+
+
+def test_core_sends_the_invoice_through_openapi(openapi_transmitter, seller, customer, product):
+    invoice = _invoice(seller, customer, product)
+    res = seller.post(f"{API}/invoices/{invoice['id']}/einvoice/send")
+    assert res.status_code == 200, res.text
+    [transmission] = res.json()
+    assert transmission["transmitter"] == PLUGIN_ID and transmission["transmission_id"] == INVOICE_UUID
+    assert transmission["status"] == "sent"
+    assert b"<FatturaElettronicaHeader>" in openapi_transmitter.calls[-1].content  # the XML ZenShop built
+
+
+def test_a_refused_invoice_is_not_recorded_as_sent(openapi_transmitter, seller, customer, product):
+    openapi_transmitter.handler = staticmethod(lambda r: httpx.Response(422, json={"success": False, "message": "Parsing error", "error": "802"}))
+    invoice = _invoice(seller, customer, product)
+    res = seller.post(f"{API}/invoices/{invoice['id']}/einvoice/send")
+    assert res.status_code == 502 and "Parsing error" in res.text
+    assert seller.get(f"{API}/invoices/{invoice['id']}/einvoice/transmissions").json() == []
+    assert seller.get(f"{API}/invoices/{invoice['id']}").json()["status"] != "sent"

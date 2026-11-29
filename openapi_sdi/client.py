@@ -97,3 +97,12 @@ class OpenapiSdiClient:
             "apply_signature": False, "apply_legal_storage": legal_storage,
         }
         return BusinessRegistry.from_api(self._request("POST", "/business_registry_configurations", json=payload) or {})
+
+    # ---- invoices ---------------------------------------------------------------------------------
+    def send_invoice(self, xml: bytes) -> str:
+        """Send a FatturaPA built by ZenShop (raw XML, no signature, no legal storage); returns Openapi's uuid."""
+        data = self._request("POST", "/invoices", content=xml, headers={"Content-Type": "application/xml"})
+        uuid = str((data or {}).get("uuid") or "") if isinstance(data, dict) else ""
+        if not uuid:
+            raise OpenapiSdiError("Openapi accepted the invoice without returning its uuid.", status=200)
+        return uuid

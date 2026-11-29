@@ -4,7 +4,7 @@ Invia le fatture elettroniche (FatturaPA) di ZenShop al Sistema di Interscambio 
 
 ZenShop genera e valida l'XML; il plugin collega solo l'intermediario (`PluginEInvoiceTransmitterProvider` del core).
 
-> **Stato: 0.1.0, in sviluppo.** Impostazioni e registrazione della partita IVA funzionano. L'invio delle fatture e le ricevute non ci sono ancora.
+> **Stato: 0.1.0, in sviluppo.** Impostazioni, registrazione della partita IVA e invio delle fatture funzionano. Le ricevute non ci sono ancora: le fatture inviate restano "inviate".
 
 ## Requisiti
 
@@ -62,6 +62,8 @@ Sotto `/api/v1/plugins/openapi_sdi`, permesso `settings:manage`:
 | `openapi_sdi/client.py` | Client HTTP Openapi (`httpx`) ed errori |
 | `openapi_sdi/registration.py` | Casi d'uso: stato e registrazione della partita IVA |
 | `openapi_sdi/router.py` | Adattatore HTTP del plugin |
+| `openapi_sdi/transmitter.py` | Intermediario per il core (`IEInvoiceTransmitter`): invio |
+| `openapi_sdi/errors.py` | Messaggi degli errori Openapi |
 | `openapi_sdi/templates/connection.jinja2` | Pagina del back office |
 | `openapi_sdi/locales/it.json` | Traduzioni italiane |
 

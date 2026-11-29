@@ -30,5 +30,8 @@
   "This VAT number is already registered on your Openapi account.": "Questa partita IVA è già registrata sul tuo account Openapi.",
   "This email address is already used by another Openapi configuration.": "Questo indirizzo email è già usato da un'altra configurazione Openapi.",
   "VAT number": "Partita IVA",
-  "VAT number registered on Openapi.": "Partita IVA registrata su Openapi."
+  "VAT number registered on Openapi.": "Partita IVA registrata su Openapi.",
+  "Not enough credit on Openapi: top up the account and try again.": "Credito Openapi insufficiente: ricarica il conto e riprova.",
+  "Openapi SDI (sandbox)": "Openapi SDI (sandbox)",
+  "Openapi refused the request: {message}": "Openapi ha rifiutato la richiesta: {message}"
 }

@@ -11,7 +11,7 @@ from fastapi import APIRouter
 from app.core.i18n import N_, _
 from app.core.plugin_contracts import BasePlugin
 
-from .config import FISCAL_ID_KEY, SANDBOX_KEY, TOKEN_KEY
+from .config import FISCAL_ID_KEY, SANDBOX_KEY, TOKEN_KEY, OpenapiSdiConfig
 
 PLUGIN_ID = "openapi_sdi"
 PAGE_SLUG = "connection"
@@ -64,5 +64,11 @@ class OpenapiSdiPlugin(BasePlugin):
         }]
 
     def get_einvoice_transmitter(self, settings: Mapping[str, Any]) -> Optional[Any]:
-        """``None`` for now: the transmitter arrives with the API client (step B1)."""
-        return None
+        """The Openapi transmitter, or ``None`` while the token is missing (then it is not offered)."""
+        from .client import OpenapiSdiClient
+        from .transmitter import OpenapiSdiTransmitter
+
+        config = OpenapiSdiConfig.from_settings(settings)
+        if config is None:
+            return None
+        return OpenapiSdiTransmitter(config, OpenapiSdiClient(config))
