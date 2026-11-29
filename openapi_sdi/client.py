@@ -6,7 +6,7 @@ Tests inject an ``httpx.MockTransport``: no network, no real credentials.
 """
 
 from dataclasses import dataclass
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 import httpx
 
@@ -106,3 +106,8 @@ class OpenapiSdiClient:
         if not uuid:
             raise OpenapiSdiError("Openapi accepted the invoice without returning its uuid.", status=200)
         return uuid
+
+    def get_notifications(self, invoice_uuid: str) -> List[Dict[str, Any]]:
+        """The SdI notifications of a sent invoice (JSON form), oldest first as Openapi lists them."""
+        data = self._request("GET", f"/invoices_notifications/{invoice_uuid}")
+        return [item for item in (data or []) if isinstance(item, dict)] if isinstance(data, list) else []

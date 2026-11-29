@@ -1,0 +1,55 @@
+"""SdI notifications of Openapi as ZenShop receipts (SRP: pure mapping, no network).
+
+Openapi turns the SdI XML into JSON: ``lista_errori.Errore`` is one object or a list of them. ``created_at``
+is ISO 8601 with an offset; ZenShop stores naive UTC datetimes.
+"""
+
+import json
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional
+
+from app.services.einvoicing.interfaces import EInvoiceReceipt
+
+
+def _utc(value: Any) -> Optional[datetime]:
+    try:
+        moment = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+    if moment.tzinfo is not None:
+        moment = moment.astimezone(timezone.utc).replace(tzinfo=None)
+    return moment
+
+
+def sdi_errors(message: Any) -> List[str]:
+    """``"Codice - Descrizione"`` for every error of a rejection (NS)."""
+    if not isinstance(message, dict):
+        return []
+    listed = message.get("lista_errori")
+    errors = listed.get("Errore") if isinstance(listed, dict) else listed
+    if isinstance(errors, dict):
+        errors = [errors]
+    found = []
+    for error in errors or []:
+        if not isinstance(error, dict):
+            continue
+        code, text = str(error.get("Codice") or "").strip(), str(error.get("Descrizione") or "").strip()
+        if code or text:
+            found.append(" - ".join(part for part in (code, text) if part))
+    return found
+
+
+def receipt_of(notification: Dict[str, Any], transmission_id: str) -> Optional[EInvoiceReceipt]:
+    """The receipt of one Openapi notification, or ``None`` when it lacks its type or date."""
+    kind = str(notification.get("type") or "").strip().upper()
+    received_at = _utc(notification.get("created_at"))
+    if not kind or received_at is None:
+        return None
+    message = notification.get("message") if isinstance(notification.get("message"), dict) else {}
+    errors = sdi_errors(message)
+    note = str(message.get("note") or "").strip()
+    return EInvoiceReceipt(
+        transmission_id=transmission_id, kind=kind, received_at=received_at,
+        message="; ".join(errors) or note or None,  # a rejection shows the SdI errors, not the note
+        content=json.dumps(message, ensure_ascii=False) if message else None, errors=errors,
+    )

@@ -250,7 +250,7 @@ def test_page_is_served(enabled):
 
 
 # ---- B1: sending -------------------------------------------------------------------------------------
-from app.plugins.openapi_sdi.transmitter import EInvoiceSendError, OpenapiSdiTransmitter  # noqa: E402
+from app.plugins.openapi_sdi.transmitter import IntermediaryError, OpenapiSdiTransmitter  # noqa: E402
 from app.services.einvoicing.interfaces import EInvoiceDocument  # noqa: E402
 from tests.test_einvoicing import SELLER, _invoice, customer, product  # noqa: E402,F401  (fixtures)
 
@@ -295,7 +295,7 @@ def test_production_sends_to_the_production_host():
 ])
 def test_send_failures_are_clear_errors(status_code, body, expected):
     transmitter, _ = _transmitter(lambda r: httpx.Response(status_code, json=body))
-    with pytest.raises(EInvoiceSendError) as err:
+    with pytest.raises(IntermediaryError) as err:
         transmitter.send(DOCUMENT)
     assert expected in str(err.value)
     assert err.value.status_code == 502
@@ -343,3 +343,74 @@ def test_a_refused_invoice_is_not_recorded_as_sent(openapi_transmitter, seller, 
     assert res.status_code == 502 and "Parsing error" in res.text
     assert seller.get(f"{API}/invoices/{invoice['id']}/einvoice/transmissions").json() == []
     assert seller.get(f"{API}/invoices/{invoice['id']}").json()["status"] != "sent"
+
+
+# ---- B2: receipts ------------------------------------------------------------------------------------
+from app.plugins.openapi_sdi.notifications import receipt_of, sdi_errors  # noqa: E402
+
+
+def _notification(kind, created_at="2026-11-29T14:13:57+01:00", **message):
+    return {"uuid": f"n-{kind}", "invoice_uuid": INVOICE_UUID, "created_at": created_at, "type": kind, "message": message}
+
+
+def _answer(*notifications):
+    return httpx.Response(200, json={"data": list(notifications)})
+
+
+def test_rejection_carries_every_sdi_error():
+    one = {"lista_errori": {"Errore": {"Codice": "00305", "Descrizione": "IdFiscaleIVA del cessionario non valido"}}}
+    many = {"lista_errori": {"Errore": [{"Codice": "00200", "Descrizione": "File non conforme"}, {"Codice": "00400"}]}}
+    assert sdi_errors(one) == ["00305 - IdFiscaleIVA del cessionario non valido"]
+    assert sdi_errors(many) == ["00200 - File non conforme", "00400"]
+    assert sdi_errors({}) == [] and sdi_errors(None) == []
+
+
+def test_notification_becomes_a_receipt_in_naive_utc():
+    receipt = receipt_of(_notification("NS", note="Scartata", **{"lista_errori": {"Errore": {"Codice": "00305", "Descrizione": "x"}}}), "t1")
+    assert receipt.kind == "NS" and receipt.transmission_id == "t1"
+    assert receipt.received_at.isoformat() == "2026-11-29T13:13:57"  # +01:00 -> UTC, no tzinfo
+    assert receipt.message == "00305 - x" and receipt.errors == ["00305 - x"]
+    assert receipt_of(_notification("RC", note="Consegnata"), "t1").message == "Consegnata"
+    assert receipt_of({"type": "RC"}, "t1") is None  # no date
+    assert receipt_of({"created_at": "2026-11-29T10:00:00Z"}, "t1") is None  # no type
+
+
+def test_fetch_receipts_reads_each_awaiting_file():
+    answers = {"u1": _answer(_notification("RC")), "u2": _answer(), "u3": httpx.Response(404, json={"success": False, "error": 230})}
+    transmitter, calls = _transmitter(lambda r: answers[r.url.path.rsplit("/", 1)[-1]])
+    receipts = transmitter.fetch_receipts(["u1", "u2", "u3"])
+    assert [(r.transmission_id, r.kind) for r in receipts] == [("u1", "RC")]
+    assert [c.url.path for c in calls] == ["/invoices_notifications/u1", "/invoices_notifications/u2", "/invoices_notifications/u3"]
+
+
+def test_fetch_receipts_stops_when_the_token_is_refused():
+    transmitter, calls = _transmitter(lambda r: httpx.Response(401, json={"success": False, "message": "Unauthorized"}))
+    with pytest.raises(IntermediaryError, match="access token"):
+        transmitter.fetch_receipts(["u1", "u2"])
+    assert len(calls) == 1
+
+
+def test_core_applies_delivery_and_rejection(openapi_transmitter, seller, customer, product):
+    delivered, rejected = _invoice(seller, customer, product), _invoice(seller, customer, product)
+    uuids = iter(["uuid-delivered", "uuid-rejected"])
+    openapi_transmitter.handler = staticmethod(lambda r: httpx.Response(200, json={"success": True, "data": {"uuid": next(uuids)}}))
+    for invoice in (delivered, rejected):
+        assert seller.post(f"{API}/invoices/{invoice['id']}/einvoice/send").status_code == 200
+
+    rejection = {"lista_errori": {"Errore": {"Codice": "00305", "Descrizione": "IdFiscaleIVA del cessionario non valido"}}}
+    notifications = {
+        "uuid-delivered": _answer(_notification("RC", note="Consegnata")),
+        "uuid-rejected": _answer(_notification("NS", **rejection)),
+    }
+    openapi_transmitter.handler = staticmethod(lambda r: notifications.get(r.url.path.rsplit("/", 1)[-1], _answer()))
+    assert seller.post(f"{API}/einvoicing/receipts/fetch").json()["applied"] >= 2
+
+    [ok] = seller.get(f"{API}/invoices/{delivered['id']}/einvoice/transmissions").json()
+    assert ok["status"] == "delivered" and [r["kind"] for r in ok["receipts"]] == ["RC"]
+    [ko] = seller.get(f"{API}/invoices/{rejected['id']}/einvoice/transmissions").json()
+    assert ko["status"] == "rejected" and "00305" in ko["message"]
+
+    asked = len(openapi_transmitter.calls)
+    seller.post(f"{API}/einvoicing/receipts/fetch")
+    paths = [c.url.path for c in openapi_transmitter.calls[asked:]]
+    assert "/invoices_notifications/uuid-delivered" not in paths and "/invoices_notifications/uuid-rejected" not in paths

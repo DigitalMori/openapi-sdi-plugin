@@ -4,7 +4,7 @@ Invia le fatture elettroniche (FatturaPA) di ZenShop al Sistema di Interscambio 
 
 ZenShop genera e valida l'XML; il plugin collega solo l'intermediario (`PluginEInvoiceTransmitterProvider` del core).
 
-> **Stato: 0.1.0, in sviluppo.** Impostazioni, registrazione della partita IVA e invio delle fatture funzionano. Le ricevute non ci sono ancora: le fatture inviate restano "inviate".
+> **Versione 1.0.0.** Impostazioni, registrazione della partita IVA, invio delle fatture e ricevute, provati con risposte HTTP simulate. **Non ancora provato contro la sandbox Openapi**: fallo prima di usarlo in produzione (vedi *Prova in sandbox*).
 
 ## Requisiti
 
@@ -36,7 +36,27 @@ ZenShop genera e valida l'XML; il plugin collega solo l'intermediario (`PluginEI
 3. **Registrazione della partita IVA** (una volta sola). Apri la pagina **Openapi SDI** nella sidebar e premi **Registra la partita IVA**. Ragione sociale ed email sono già compilate con i dati di fatturazione elettronica e l'email del negozio. La partita IVA viene registrata senza firma digitale e senza conservazione a norma, che dal 2027 costa 30 € l'anno per partita IVA.
 4. **Intermediario.** In **Impostazioni** > **Fatturazione elettronica** scegli **Openapi SDI** come intermediario.
 
+### Ricevute
+
+ZenShop scarica le ricevute dello SdI (RC consegnata, NS scartata, MC mancata consegna…) ogni 30 minuti, solo per le fatture ancora in attesa di esito. L'intervallo si cambia con `EINVOICE_RECEIPTS_INTERVAL_SECONDS` nel `.env` di ZenShop (`0` = solo a mano, con il pulsante della pagina **Fatture**). Una fattura scartata mostra gli errori dello SdI e si può correggere e inviare di nuovo.
+
 Sandbox e produzione hanno registrazioni separate: dopo il passaggio in produzione bisogna registrare di nuovo la partita IVA.
+
+### Prova in sandbox
+
+1. Impostazioni del plugin: token della sandbox, **Sandbox** acceso.
+2. Pagina **Openapi SDI**: registra la partita IVA.
+3. **Impostazioni** > **Fatturazione elettronica**: abilitata, intermediario **Openapi SDI (sandbox)**.
+4. Emetti una fattura e inviala dalla pagina **Fatture**: la trasmissione prende l'uuid di Openapi.
+5. Simula l'esito con l'uuid della fattura:
+   ```bash
+   curl -X POST https://test.sdi.openapi.it/simulate/customer-notification \
+     -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+     -d '{"uuid": "<uuid>", "notification": "NS"}'
+   ```
+6. **Scarica ricevute** nella pagina Fatture: la fattura passa a "scartata" con gli errori. Ripeti con `"RC"` su un'altra fattura per "consegnata".
+
+Da verificare in questa prova: se Openapi mantiene il `ProgressivoInvio` e l'`IdTrasmittente` dell'XML di ZenShop, e il formato reale delle notifiche (`lista_errori`).
 
 ### Errori frequenti
 
@@ -62,7 +82,8 @@ Sotto `/api/v1/plugins/openapi_sdi`, permesso `settings:manage`:
 | `openapi_sdi/client.py` | Client HTTP Openapi (`httpx`) ed errori |
 | `openapi_sdi/registration.py` | Casi d'uso: stato e registrazione della partita IVA |
 | `openapi_sdi/router.py` | Adattatore HTTP del plugin |
-| `openapi_sdi/transmitter.py` | Intermediario per il core (`IEInvoiceTransmitter`): invio |
+| `openapi_sdi/transmitter.py` | Intermediario per il core (`IEInvoiceTransmitter`): invio e ricevute |
+| `openapi_sdi/notifications.py` | Notifiche SdI di Openapi convertite in ricevute ZenShop |
 | `openapi_sdi/errors.py` | Messaggi degli errori Openapi |
 | `openapi_sdi/templates/connection.jinja2` | Pagina del back office |
 | `openapi_sdi/locales/it.json` | Traduzioni italiane |
