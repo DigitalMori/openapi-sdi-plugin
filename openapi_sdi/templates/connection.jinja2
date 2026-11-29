@@ -1,0 +1,90 @@
+{% import "components/ui/index.jinja2" as ui %}
+<main class="w-full p-5 sm:p-6 lg:p-8 flex-1 flex flex-col gap-5">
+  {% call ui.sticky_bar() %}
+    {{ ui.page_header(title=_('Openapi SDI'), subtitle=_('Electronic invoices sent to the exchange system through Openapi.it'), icon='ti ti-send') }}
+  {% endcall %}
+  {{ ui.alert('osdiAlert') }}
+
+  {% call ui.card(extra_class='p-5 flex flex-col gap-4') %}
+    <div class="flex items-center justify-between gap-3">
+      <h2 class="text-base font-semibold text-white">{{ _('VAT number on Openapi') }}</h2>
+      <span id="osdiEnvBadge" class="hidden">{{ ui.badge(label=_('Sandbox'), icon='ti ti-flask', variant='warning') }}</span>
+    </div>
+    <dl class="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 text-sm">
+      <dt class="text-slate-400">{{ _('VAT number') }}</dt><dd id="osdiFiscalId" class="text-white font-mono">-</dd>
+      <dt class="text-slate-400">{{ _('Status') }}</dt><dd id="osdiStatus" class="text-white">{{ _('Loading…') }}</dd>
+      <dt class="text-slate-400">{{ _('Name') }}</dt><dd id="osdiName" class="text-white">-</dd>
+      <dt class="text-slate-400">{{ _('Email') }}</dt><dd id="osdiEmail" class="text-white">-</dd>
+    </dl>
+    <p id="osdiHint" class="hidden text-xs text-slate-400"></p>
+  {% endcall %}
+
+  {% call ui.card(id='osdiRegisterCard', extra_class='hidden p-5 flex flex-col gap-4') %}
+    <h2 class="text-base font-semibold text-white">{{ _('Register the VAT number') }}</h2>
+    <p class="text-xs text-slate-400">{{ _('Once per VAT number. Openapi sends its communications to this email address. No digital signature and no legal storage (paid service).') }}</p>
+    <form id="osdiRegisterForm" class="grid grid-cols-1 md:grid-cols-2 gap-4" novalidate>
+      {{ ui.field("osdiNameInput", label=_('Company name'), required=True, attrs='maxlength="255" autocomplete="organization"') }}
+      {{ ui.field("osdiEmailInput", label=_('Email'), type='email', required=True, attrs='maxlength="255" autocomplete="email"') }}
+      <div class="md:col-span-2 flex justify-end">
+        {{ ui.button(label=_('Register the VAT number'), icon='ti ti-id-badge-2', type='submit', id='osdiRegisterBtn') }}
+      </div>
+    </form>
+  {% endcall %}
+</main>
+
+<script nonce="{{ script_nonce() }}">
+  (function () {
+    const API = '/api/v1/plugins/openapi_sdi';
+    const T = {
+      notConfigured: {{ _('Set the Openapi access token in the plugin settings (Plugins > Openapi SDI > Settings).') | tojson }},
+      noVat: {{ _('Set the store VAT number in the tax settings, or the VAT number on Openapi in the plugin settings.') | tojson }},
+      active: {{ _('Registered and active') | tojson }},
+      inactive: {{ _('Registered, not active') | tojson }},
+      missing: {{ _('Not registered') | tojson }},
+      notConfiguredShort: {{ _('Not configured') | tojson }},
+      registered: {{ _('VAT number registered on Openapi.') | tojson }},
+    };
+    const el = (id) => document.getElementById(id);
+    const setText = (id, value) => { el(id).textContent = value || '-'; };
+    const hint = (message) => { el('osdiHint').textContent = message || ''; el('osdiHint').classList.toggle('hidden', !message); };
+
+    function render(data) {
+      el('osdiEnvBadge').classList.toggle('hidden', !(data.configured && data.sandbox));
+      setText('osdiFiscalId', data.fiscal_id);
+      const registry = data.registry || {};
+      setText('osdiName', registry.name);
+      setText('osdiEmail', registry.email);
+      if (!data.configured) { setText('osdiStatus', T.notConfiguredShort); hint(T.notConfigured); }
+      else if (!data.fiscal_id) { setText('osdiStatus', T.notConfiguredShort); hint(T.noVat); }
+      else { setText('osdiStatus', data.registered ? (registry.active ? T.active : T.inactive) : T.missing); hint(''); }
+      const canRegister = data.configured && !!data.fiscal_id && !data.registered;
+      el('osdiRegisterCard').classList.toggle('hidden', !canRegister);
+      if (canRegister) {
+        if (!el('osdiNameInput').value) el('osdiNameInput').value = (data.defaults || {}).name || '';
+        if (!el('osdiEmailInput').value) el('osdiEmailInput').value = (data.defaults || {}).email || '';
+      }
+    }
+
+    async function load() {
+      const { ok, data, message } = await ZenUI.api.request(`${API}/status`);
+      if (!ok) { setText('osdiStatus', '-'); ZenUI.alert.show('osdiAlert', message, false); return; }
+      render(data || {});
+    }
+
+    el('osdiRegisterForm').addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const button = el('osdiRegisterBtn');
+      button.disabled = true;
+      try {
+        const body = { name: el('osdiNameInput').value.trim(), email: el('osdiEmailInput').value.trim() };
+        const { ok, message } = await ZenUI.api.request(`${API}/register`, { method: 'POST', body });
+        ZenUI.alert.show('osdiAlert', ok ? T.registered : message, ok);
+        if (ok) await load();
+      } finally {
+        button.disabled = false;
+      }
+    });
+
+    load();
+  })();
+</script>
