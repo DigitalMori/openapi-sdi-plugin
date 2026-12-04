@@ -7,6 +7,7 @@ Tests inject an ``httpx.MockTransport``: no network, no real credentials.
 
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
+from urllib.parse import quote
 
 import httpx
 
@@ -55,6 +56,11 @@ def _code(value: Any) -> Optional[int]:
         return None
 
 
+def _segment(value: str) -> str:
+    """``value`` as exactly one URL path segment."""
+    return quote(value, safe="")
+
+
 class OpenapiSdiClient:
     def __init__(self, config: OpenapiSdiConfig, transport: Optional[httpx.BaseTransport] = None):
         self._config = config
@@ -83,7 +89,7 @@ class OpenapiSdiClient:
     def get_business_registry(self, fiscal_id: str) -> Optional[BusinessRegistry]:
         """The configuration of ``fiscal_id``, or ``None`` when it is not registered."""
         try:
-            data = self._request("GET", f"/business_registry_configurations/{fiscal_id}")
+            data = self._request("GET", f"/business_registry_configurations/{_segment(fiscal_id)}")
         except OpenapiSdiError as exc:
             if exc.status == 404:
                 return None
@@ -109,5 +115,5 @@ class OpenapiSdiClient:
 
     def get_notifications(self, invoice_uuid: str) -> List[Dict[str, Any]]:
         """The SdI notifications of a sent invoice (JSON form), oldest first as Openapi lists them."""
-        data = self._request("GET", f"/invoices_notifications/{invoice_uuid}")
+        data = self._request("GET", f"/invoices_notifications/{_segment(invoice_uuid)}")
         return [item for item in (data or []) if isinstance(item, dict)] if isinstance(data, list) else []

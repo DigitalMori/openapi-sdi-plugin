@@ -29,7 +29,7 @@ def manifest_digest(directory: Path) -> str:
     """Must stay identical to PluginSignatureVerifier.compute_plugin_manifest_digest in ZenShop."""
     entries = []
     for p in sorted(directory.rglob("*")):
-        if p.is_file() and p.name not in ("signature.json", "signature.sig") and "__pycache__" not in p.parts:
+        if p.is_file() and p.relative_to(directory).as_posix() not in ("signature.json", "signature.sig") and "__pycache__" not in p.parts:
             entries.append(f"{p.relative_to(directory).as_posix()}:{hashlib.sha256(p.read_bytes()).hexdigest()}")
     return hashlib.sha256("\n".join(entries).encode("utf-8")).hexdigest()
 

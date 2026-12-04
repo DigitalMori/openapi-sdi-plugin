@@ -38,6 +38,21 @@ def test_plugin_is_an_einvoice_transmitter_provider():
     assert plugin.get_einvoice_transmitter({}) is None  # not configured
 
 
+ADMIN_PASSWORD = "Admin-confirmation-1!"
+
+
+def _save_settings(admin: TestClient, values: dict):
+    """Changing a plugin secret needs the administrator's current password: give the test admin a known one."""
+    from app.core.security.passwords import hash_password
+    from app.db.models import UserORM
+    from app.db.session import SessionLocal
+
+    with SessionLocal() as session:
+        session.query(UserORM).filter_by(email="admin@zenshop.com").one().password = hash_password(ADMIN_PASSWORD, rounds=4)
+        session.commit()
+    return admin.put(f"{API}/plugins/{PLUGIN_ID}/settings", json={"values": values, "current_password": ADMIN_PASSWORD})
+
+
 # ---- A2: settings --------------------------------------------------------------------------------
 def test_settings_schema_declares_token_sandbox_and_fiscal_id():
     fields = {f["key"]: f for f in plugin_manager.get_plugin(PLUGIN_ID).get_extra_settings_schema()}
@@ -68,7 +83,7 @@ def test_token_is_encrypted_at_rest_and_masked(enabled, db_session):
     from app.db.models import StoreSettingsORM
 
     admin = TestClient(app, headers=ADMIN_HEADERS)
-    res = admin.put(f"{API}/plugins/{PLUGIN_ID}/settings", json={"values": {TOKEN_KEY: "tok-123456", SANDBOX_KEY: True}})
+    res = _save_settings(admin, {TOKEN_KEY: "tok-123456", SANDBOX_KEY: True})
     assert res.status_code == 200, res.text
     assert res.json()["values"][TOKEN_KEY] != "tok-123456"
 
@@ -178,7 +193,7 @@ def openapi(enabled, monkeypatch):
 
     app.dependency_overrides[plugin_router.get_registration_service] = service
     admin = TestClient(app, headers=ADMIN_HEADERS)
-    assert admin.put(f"{API}/plugins/{PLUGIN_ID}/settings", json={"values": {TOKEN_KEY: "tok-test", SANDBOX_KEY: True, FISCAL_ID_KEY: ""}}).status_code == 200
+    assert _save_settings(admin, {TOKEN_KEY: "tok-test", SANDBOX_KEY: True, FISCAL_ID_KEY: ""}).status_code == 200
     assert admin.put(f"{API}/settings", json={
         "store_name": "ZenShop", "contact_email": "fatture@example.com", "tax_settings": {"store_vat_number": "IT00743110157"},
     }).status_code == 200
@@ -414,3 +429,17 @@ def test_core_applies_delivery_and_rejection(openapi_transmitter, seller, custom
     seller.post(f"{API}/einvoicing/receipts/fetch")
     paths = [c.url.path for c in openapi_transmitter.calls[asked:]]
     assert "/invoices_notifications/uuid-delivered" not in paths and "/invoices_notifications/uuid-rejected" not in paths
+
+
+def test_identifiers_stay_one_url_path_segment():
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url.raw_path.decode())
+        return httpx.Response(404, json={"success": False})
+
+    client = OpenapiSdiClient(
+        OpenapiSdiConfig(token="t", sandbox=True, fiscal_id="x"), transport=httpx.MockTransport(handler),
+    )
+    assert client.get_business_registry("../invoices?x=1") is None
+    assert seen == ["/business_registry_configurations/..%2Finvoices%3Fx%3D1"]
