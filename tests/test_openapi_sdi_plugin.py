@@ -387,8 +387,15 @@ def test_a_refused_invoice_is_not_recorded_as_sent(openapi_transmitter, seller, 
     invoice = _invoice(seller, customer, product)
     res = seller.post(f"{API}/invoices/{invoice['id']}/einvoice/send")
     assert res.status_code == 502 and "Parsing error" in res.text
-    assert seller.get(f"{API}/invoices/{invoice['id']}/einvoice/transmissions").json() == []
+    [attempt] = seller.get(f"{API}/invoices/{invoice['id']}/einvoice/transmissions").json()
+    assert attempt["status"] == "not_sent" and attempt["transmission_id"] is None
     assert seller.get(f"{API}/invoices/{invoice['id']}").json()["status"] != "sent"
+
+    openapi_transmitter.handler = staticmethod(lambda r: httpx.Response(200, json={"success": True, "data": {"uuid": INVOICE_UUID}}))
+    res = seller.post(f"{API}/invoices/{invoice['id']}/einvoice/send")
+    assert res.status_code == 200, res.text  # a refused file can be sent again
+    first, second = res.json()
+    assert second["status"] == "sent" and second["filename"] != first["filename"]
 
 
 def _use(admin, transmitter_id):

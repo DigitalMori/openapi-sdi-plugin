@@ -8,7 +8,7 @@ ZenShop genera e valida l'XML; il plugin collega solo l'intermediario (`PluginEI
 
 ## Requisiti
 
-- ZenShop con la fatturazione elettronica (schema FatturaPA 1.2.4) e, nell'interfaccia dell'intermediario, la firma `fetch_receipts(transmission_ids)`, l'errore `EInvoiceDeliveryUnknownError` (invio dall'esito incerto) e la proprietà `is_test` (intermediario di prova). Con un ZenShop precedente il plugin non si carica.
+- ZenShop con la fatturazione elettronica (schema FatturaPA 1.2.4) e, nell'interfaccia dell'intermediario, la firma `fetch_receipts(transmission_ids)`, l'errore `EInvoiceDeliveryUnknownError` (invio dall'esito incerto), il salvataggio del tentativo prima dell'invio (migrazione `0379`) e la proprietà `is_test` (intermediario di prova). Con un ZenShop precedente il plugin non si carica.
 - Un account Openapi.it con credito e un token per l'API SDI.
 
 ## Installazione
