@@ -8,6 +8,8 @@ import re
 from dataclasses import dataclass
 from typing import Any, Mapping, Optional
 
+from .countries import INVOICE_API_COUNTRIES, company_id
+
 TOKEN_KEY = "openapi_sdi_access_token"
 SANDBOX_KEY = "openapi_sdi_sandbox"
 FISCAL_ID_KEY = "openapi_sdi_fiscal_id"
@@ -39,6 +41,7 @@ class OpenapiSdiConfig:
     token: str
     sandbox: bool
     fiscal_id: str
+    country: str = "IT"  # the store's seat: which Openapi API registers the company
 
     @property
     def base_url(self) -> str:
@@ -52,8 +55,14 @@ class OpenapiSdiConfig:
             return None
         tax = settings.get(_TAX_SETTINGS_KEY)
         store_vat = tax.get("store_vat_number") if isinstance(tax, Mapping) else None
-        return cls(
-            token=token,
-            sandbox=_flag(settings.get(SANDBOX_KEY), default=True),
-            fiscal_id=fiscal_id_of(settings.get(FISCAL_ID_KEY)) or fiscal_id_of(store_vat),
-        )
+        base = str((tax.get("base_country") if isinstance(tax, Mapping) else "") or "IT").upper()
+        country = base if base in INVOICE_API_COUNTRIES else "IT"
+        override = settings.get(FISCAL_ID_KEY)
+        if country == "IT":
+            fiscal_id = fiscal_id_of(override) or fiscal_id_of(store_vat)
+        else:
+            einvoice = settings.get("einvoicing")
+            einvoice = einvoice if isinstance(einvoice, Mapping) else {}
+            registry = (einvoice.get("siret") or einvoice.get("siren")) if country == "FR" else None
+            fiscal_id = company_id(country, override or registry or store_vat)
+        return cls(token=token, sandbox=_flag(settings.get(SANDBOX_KEY), default=True), fiscal_id=fiscal_id, country=country)

@@ -68,13 +68,17 @@ def _segment(value: str) -> str:
 class OpenapiSdiClient:
     def __init__(self, config: OpenapiSdiConfig, transport: Optional[httpx.BaseTransport] = None):
         self._config = config
-        self._transport = transport
+        self.transport = transport
+
+    @property
+    def base_url(self) -> str:
+        return self._config.base_url
 
     def _request(self, method: str, path: str, **kwargs: Any) -> Any:
         """The ``data`` of a successful answer; raises ``OpenapiSdiError`` otherwise."""
         headers = {"Authorization": f"Bearer {self._config.token}", "Accept": "application/json", **kwargs.pop("headers", {})}
         try:
-            with httpx.Client(base_url=self._config.base_url, timeout=TIMEOUT_SECONDS, transport=self._transport) as http:
+            with httpx.Client(base_url=self.base_url, timeout=TIMEOUT_SECONDS, transport=self.transport) as http:
                 response = http.request(method, path, headers=headers, **kwargs)
         except httpx.HTTPError as exc:
             raise OpenapiSdiError(

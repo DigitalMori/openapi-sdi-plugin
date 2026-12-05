@@ -39,6 +39,25 @@ def sdi_errors(message: Any) -> List[str]:
     return found
 
 
+# Invoice API ``external_status`` -> ZenShop receipt kind; the statuses still open are left out.
+_STATUS_KINDS = {
+    **dict.fromkeys(("succeeded", "acknowledged", "in_process"), "RC"),
+    **dict.fromkeys(("accepted", "conditionally_accepted", "partially_paid", "paid"), "DT"),
+    **dict.fromkeys(("rejected", "failed", "no_action_taken"), "NS"),
+}
+
+
+def receipt_of_status(document: Dict[str, Any], transmission_id: str) -> Optional[EInvoiceReceipt]:
+    """The receipt of an Invoice API document's current status, or ``None`` while it has no outcome."""
+    details = document.get("details") if isinstance(document.get("details"), dict) else {}
+    status = str(details.get("external_status") or "").strip().lower()
+    kind = _STATUS_KINDS.get(status)
+    received_at = _utc(document.get("updated_at"))
+    if kind is None or received_at is None:
+        return None
+    return EInvoiceReceipt(transmission_id=transmission_id, kind=kind, received_at=received_at, message=status, errors=[])
+
+
 def receipt_of(notification: Dict[str, Any], transmission_id: str) -> Optional[EInvoiceReceipt]:
     """The receipt of one Openapi notification, or ``None`` when it lacks its type or date."""
     kind = str(notification.get("type") or "").strip().upper()

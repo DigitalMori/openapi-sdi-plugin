@@ -3,14 +3,28 @@
 from app.core.i18n import _
 
 from .client import EMAIL_TAKEN, FISCAL_ID_ALREADY_YOURS, FISCAL_ID_TAKEN_ELSEWHERE, OpenapiSdiError
+from .invoice_payload import BUYER_ADDRESS, BUYER_ID, FOREIGN_BUYER, PDF, REFERENCE, SELLER_ADDRESS, SELLER_ID
 
 INSUFFICIENT_CREDIT_STATUS = 402
+
+
+def payload_message(reason: str) -> str:
+    """Why an invoice cannot be sent through the Invoice API."""
+    return {
+        SELLER_ID: _("The seller VAT or company number is missing or not valid."),
+        SELLER_ADDRESS: _("The seller address is incomplete: street, postcode and city are needed."),
+        BUYER_ID: _("Only business customers with a valid VAT number can receive this invoice."),
+        BUYER_ADDRESS: _("The customer address is incomplete: street, postcode and city are needed."),
+        FOREIGN_BUYER: _("Only customers in the seller country are supported."),
+        REFERENCE: _("The credit note does not refer to an invoice."),
+        PDF: _("The PDF copy of the invoice is missing: update ZenShop."),
+    }.get(reason, _("The electronic invoice cannot be read."))
 
 
 def unsupported_format_message(format_id: str) -> str:
     """For a document that is not an Italian FatturaPA."""
     return _(
-        "Openapi SDI sends only Italian electronic invoices (FatturaPA): this document is in the {format_id} format."
+        "Openapi cannot send documents in the {format_id} format: only Italy, Germany, France and Belgium."
     ).format(format_id=format_id)
 
 

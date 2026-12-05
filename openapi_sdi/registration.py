@@ -11,6 +11,7 @@ from app.core.i18n import N_
 
 from .client import BusinessRegistry, OpenapiSdiClient
 from .config import OpenapiSdiConfig
+from .invoice_api import OpenapiInvoiceClient
 
 _EINVOICE_SETTINGS_KEY = "einvoicing"  # ZenShop core: app.services.einvoicing.settings.SETTINGS_KEY
 
@@ -44,8 +45,21 @@ def registration_defaults(settings: Mapping[str, Any], store_name: str = "", con
 ClientFactory = Callable[[OpenapiSdiConfig], OpenapiSdiClient]
 
 
+def default_client(config: OpenapiSdiConfig) -> OpenapiSdiClient:
+    """Italy registers on the SDI API, the other countries on the Invoice API."""
+    return OpenapiSdiClient(config) if config.country == "IT" else OpenapiInvoiceClient(config)
+
+
+def company_address(settings: Mapping[str, Any]) -> Optional[dict]:
+    einvoice = settings.get(_EINVOICE_SETTINGS_KEY)
+    einvoice = einvoice if isinstance(einvoice, Mapping) else {}
+    street, postcode, city = (str(einvoice.get(key) or "").strip() for key in ("street", "postcode", "city"))
+    return {"street_address": street, "zip_code": postcode, "city": city} if street and postcode and city else None
+
+
 class RegistrationService:
-    def __init__(self, settings: Mapping[str, Any], client_for: ClientFactory = OpenapiSdiClient):
+    def __init__(self, settings: Mapping[str, Any], client_for: ClientFactory = default_client):
+        self._address = company_address(settings)
         self._config = OpenapiSdiConfig.from_settings(settings)
         self._client_for = client_for
 
@@ -69,4 +83,8 @@ class RegistrationService:
         name, email = (name or "").strip(), (email or "").strip()
         if not name or "@" not in email:
             raise RegistrationNotPossible(N_("Enter the company name and a valid email address."))
-        return self._client_for(config).register_business(config.fiscal_id, name[:255], email[:255])
+        if config.country == "IT":
+            return self._client_for(config).register_business(config.fiscal_id, name[:255], email[:255])
+        if self._address is None:
+            raise RegistrationNotPossible(N_("Set the company address in the e-invoicing settings first."))
+        return self._client_for(config).register_business(config.fiscal_id, name[:64], email[:255], address=self._address)

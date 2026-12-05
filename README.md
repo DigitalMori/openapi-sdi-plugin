@@ -4,7 +4,21 @@ Invia le fatture elettroniche (FatturaPA) di ZenShop al Sistema di Interscambio 
 
 ZenShop genera e valida l'XML; il plugin collega solo l'intermediario (`PluginEInvoiceTransmitterProvider` del core).
 
-> **Versione 1.1.0.** Impostazioni, registrazione della partita IVA, invio delle fatture e ricevute, provati con risposte HTTP simulate. **Non ancora provato contro la sandbox Openapi**: fallo prima di usarlo in produzione (vedi *Prova in sandbox*).
+> **Versione 1.2.0.** Impostazioni, registrazione della partita IVA, invio delle fatture e ricevute, provati con risposte HTTP simulate. **Non ancora provato contro la sandbox Openapi**: fallo prima di usarlo in produzione (vedi *Prova in sandbox*).
+
+## Germania, Francia e Belgio
+
+Il paese è quello della sede del negozio (impostazioni fiscali). L'Italia usa la **SDI API**; DE, FR e BE usano la [Invoice API](https://console.openapi.com/apis/invoice/documentation) (`invoice.openapi.com`): il token deve avere anche i suoi scope. Il plugin legge l'XML UBL di ZenShop e lo invia come JSON, con il PDF allegato. **Mai provato contro la sandbox Openapi.**
+
+| | Identificativo registrato |
+|---|---|
+| Germania | `DE` + 9 cifre (partita IVA) |
+| Francia | SIRET o SIREN delle impostazioni di fatturazione elettronica, altrimenti il SIREN dalla partita IVA |
+| Belgio | numero d'impresa di 10 cifre |
+
+Per la registrazione servono via, CAP e città nelle impostazioni della fatturazione elettronica. L'esito viene letto da `GET /{paese}-invoices/{id}`; l'identificativo della trasmissione è `DE:<id>`.
+
+**Non supportati:** clienti privati, clienti esteri, enti pubblici (Leitweg-ID, Chorus Pro), ricezione delle fatture dei fornitori, iscrizione all'Annuaire francese (necessaria per ricevere, a pagamento), Spagna. Openapi non indica il motivo di un rifiuto, e un rifiuto successivo alla consegna non viene letto. Il PDF allegato ha le diciture in inglese.
 
 ## Requisiti
 
@@ -67,7 +81,7 @@ Da verificare in questa prova: se Openapi mantiene il `ProgressivoInvio` e l'`Id
 | Partita IVA già registrata da un altro account Openapi | Errore 615: la partita IVA è legata a un altro account. Va liberata da lì o tramite il supporto Openapi. |
 | Openapi ha rifiutato il token di accesso | Token scaduto, sbagliato o senza gli scope SDI dell'ambiente scelto. |
 | Openapi potrebbe aver ricevuto il file | Risposta persa, errore del server o senza uuid. ZenShop registra l'invio come **Esito incerto** e blocca il reinvio. Controlla nella console Openapi, poi nella pagina **Fatture** conferma: se il file è arrivato inserisci il suo uuid, altrimenti puoi reinviare. |
-| Openapi SDI invia solo fatture elettroniche italiane | Il venditore non è italiano (es. Germania, Francia, Spagna) o il documento non è un FatturaPA FPR12. L'invio non parte. |
+| Openapi non può inviare documenti in questo formato | Paese diverso da Italia, Germania, Francia e Belgio, o formato per la Pubblica Amministrazione. L'invio non parte. |
 | Il venditore della fattura non è la partita IVA impostata per Openapi | La partita IVA delle impostazioni del plugin è diversa da quella della fattura. L'invio non parte. |
 | Openapi non è raggiungibile | Rete o servizio Openapi momentaneamente non disponibili. |
 
@@ -89,6 +103,10 @@ Sotto `/api/v1/plugins/openapi_sdi`, permesso `settings:manage`:
 | `openapi_sdi/router.py` | Adattatore HTTP del plugin |
 | `openapi_sdi/transmitter.py` | Intermediario per il core (`IEInvoiceTransmitter`): invio e ricevute |
 | `openapi_sdi/seller.py` | Lettura del venditore dall'XML, per il controllo della partita IVA |
+| `openapi_sdi/ubl.py` | Lettura della fattura UBL di ZenShop |
+| `openapi_sdi/invoice_payload.py` | Fattura UBL convertita nel JSON della Invoice API |
+| `openapi_sdi/invoice_api.py` | Client HTTP della Invoice API (DE, FR, BE) |
+| `openapi_sdi/countries.py` | Paesi e identificativi |
 | `openapi_sdi/notifications.py` | Notifiche SdI di Openapi convertite in ricevute ZenShop |
 | `openapi_sdi/errors.py` | Messaggi degli errori Openapi |
 | `openapi_sdi/templates/connection.jinja2` | Pagina del back office |

@@ -437,7 +437,7 @@ def test_core_records_a_seller_mismatch_as_not_sent(monkeypatch, seller, custome
     assert attempt["status"] == "not_sent" and calls == []
 
 
-@pytest.mark.parametrize("format_id", ["EN16931-DE", "EN16931-FR", "FPA12"])
+@pytest.mark.parametrize("format_id", ["EN16931-ES", "FPA12"])
 def test_other_formats_are_refused_before_calling_openapi(format_id):
     transmitter, calls = _transmitter(lambda r: httpx.Response(200, json={"success": True, "data": {"uuid": "u"}}))
     document = EInvoiceDocument(filename="x.xml", content=b"<Invoice/>", format_id=format_id)
@@ -595,3 +595,106 @@ def test_identifiers_stay_one_url_path_segment():
     )
     assert client.get_business_registry("../invoices?x=1") is None
     assert seen == ["/business_registry_configurations/..%2Finvoices%3Fx%3D1"]
+
+
+# ---- C: Germany, France, Belgium (Invoice API) -------------------------------------------------------
+EU = {"DE": ("DE136695976", "10115"), "FR": ("FR40303265045", "75001"), "BE": ("BE0403170602", "1000")}
+
+
+@pytest.fixture
+def eu_store(monkeypatch, customer, product):  # noqa: F811
+    """A store seated in ``country`` selling to a domestic business; Openapi answers from ``state.handler``."""
+    import app.core.collaborators as collaborators
+    from app.db.models import SalesInvoiceORM
+    from app.core.security.crypto import encrypt_field
+    from app.db.session import SessionLocal
+
+    class State:
+        calls = []
+        handler = staticmethod(lambda r: httpx.Response(200, json={"success": True, "data": {"id": "inv-1"}}))
+
+    def record(request):
+        State.calls.append(request)
+        return State.handler(request)
+
+    def open_store(country, business=True):
+        vat, postcode = EU[country]
+        config = OpenapiSdiConfig(token="t", sandbox=True, fiscal_id="x", country=country)
+        transmitter = OpenapiSdiTransmitter(config, OpenapiSdiClient(config, transport=httpx.MockTransport(record)))
+        monkeypatch.setattr(collaborators, "einvoice_transmitters_for", lambda session: [transmitter])
+        admin = TestClient(app, headers=ADMIN_HEADERS)
+        res = admin.put(f"{API}/settings", json={
+            "store_name": "Shop", "tax_settings": {"base_country": country, "store_vat_number": vat},
+            "einvoice_settings": {**SELLER, "postcode": postcode, "province": "", "siren": "303265045", "transmitter": SANDBOX_ID},
+        })
+        assert res.status_code == 200, res.text
+        invoice = _invoice(admin, customer, product)
+        with SessionLocal() as session:  # a domestic business buyer (issued invoices are immutable through the ORM)
+            session.query(SalesInvoiceORM).filter_by(id=invoice["id"]).update({
+                "buyer_country": country, "buyer_vat_country": country, "buyer_postal_code": postcode, "buyer_city": "Town",
+                "buyer_address": encrypt_field("Main street 1"), "buyer_vat_number": encrypt_field(vat) if business else None,
+            }, synchronize_session=False)
+            session.commit()
+        return admin, f"{API}/invoices/{invoice['id']}/einvoice"
+
+    State.open = staticmethod(open_store)
+    return State
+
+
+@pytest.mark.parametrize("country", ["DE", "FR", "BE"])
+def test_eu_invoice_is_sent_as_json_and_followed(eu_store, country):
+    admin, url = eu_store.open(country)
+    res = admin.post(f"{url}/send")
+    assert res.status_code == 200, res.text
+    assert res.json()[0]["transmission_id"] == f"{country}:inv-1" and res.json()[0]["status"] == "sent", res.text
+    request = eu_store.calls[-1]
+    assert str(request.url) == f"https://test.invoice.openapi.com/{country}-invoices"
+    body = _json.loads(request.content)
+    assert "enc:" not in request.content.decode() and "buyer_reference" not in body and body["type"] == "380"
+    assert body["recipient"]["address"]["city"] == "Town" and body["attachments"][0]["mime_type"] == "application/pdf"
+    assert round(sum(line["total_net_amount"] for line in body["invoice_lines"]), 2) == body["total_amount_excluding_tax"]
+    assert round(body["total_amount_excluding_tax"] + body["total_tax_amount"], 2) == body["total_amount_including_tax"]
+    identifier = {"DE": ("vat_number", "DE136695976"), "FR": ("fiscal_id", "303265045"), "BE": ("enterprise_number", "0403170602")}[country]
+    assert body["sender"][identifier[0]] == identifier[1]
+
+    eu_store.handler = staticmethod(lambda r: httpx.Response(200, json={"success": True, "data": {
+        "updated_at": "2026-12-05 10:00:00", "details": {"external_status": "succeeded"}}}))
+    assert admin.post(f"{API}/einvoicing/receipts/fetch").status_code == 200
+    assert eu_store.calls[-1].url.path == f"/{country}-invoices/inv-1"
+    assert admin.get(f"{url}/transmissions").json()[0]["status"] == "delivered"
+
+
+def test_eu_private_customer_is_refused_before_calling_openapi(eu_store):
+    admin, url = eu_store.open("DE", business=False)
+    calls = len(eu_store.calls)
+    res = admin.post(f"{url}/send")
+    assert res.status_code == 502 and "business customers" in res.text, res.text
+    assert len(eu_store.calls) == calls
+
+
+@pytest.mark.parametrize("status, kind", [("submitted", None), ("under_query", None), ("rejected", "NS"), ("paid", "DT")])
+def test_eu_status_becomes_a_receipt(status, kind):
+    from app.plugins.openapi_sdi.notifications import receipt_of_status
+
+    receipt = receipt_of_status({"updated_at": "2026-12-05 10:00:00", "details": {"external_status": status}}, "DE:1")
+    assert (receipt.kind if receipt else None) == kind
+
+
+@pytest.mark.parametrize("country, vat, expected", [("DE", "DE 136695976", "DE136695976"), ("BE", "BE 0403.170.602", "0403170602"), ("FR", "FR40303265045", "303265045")])
+def test_eu_company_is_registered_on_the_invoice_api(country, vat, expected):
+    from app.plugins.openapi_sdi.invoice_api import OpenapiInvoiceClient
+    from app.plugins.openapi_sdi.registration import RegistrationService
+
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        return httpx.Response(200, json={"success": True, "data": {"fiscal_id": expected, "active": True}})
+
+    store = {TOKEN_KEY: "t", "tax": {"base_country": country, "store_vat_number": vat},
+             "einvoicing": {"street": "Main 1", "postcode": "1000", "city": "Town"}}
+    service = RegistrationService(store, client_for=lambda c: OpenapiInvoiceClient(c, transport=httpx.MockTransport(handler)))
+    assert service.register("Shop", "a@example.com").active
+    assert str(calls[0].url) == f"https://test.invoice.openapi.com/{country}-configurations"
+    body = _json.loads(calls[0].content)
+    assert body["fiscal_id"] == expected and body["address"]["country"] == country and body["supplier_invoice"] is False
