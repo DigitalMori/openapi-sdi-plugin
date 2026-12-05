@@ -54,7 +54,7 @@ def _openapi_error(exc: OpenapiSdiError) -> HTTPException:
 
 
 def _not_possible(exc: RegistrationNotPossible) -> HTTPException:
-    return HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=_(str(exc)))
+    return HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=_(str(exc)))
 
 
 @router.get("/status", dependencies=[Depends(require_permission(PERMISSION))])

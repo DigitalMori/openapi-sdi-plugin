@@ -15,6 +15,9 @@ from .config import OpenapiSdiConfig
 
 TIMEOUT_SECONDS = 20.0
 
+# Transport failures raised before the request leaves: Openapi certainly did not receive it.
+_NEVER_SENT = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout, httpx.ProxyError, httpx.UnsupportedProtocol)
+
 # Openapi error codes worth a specific message in the back office.
 FISCAL_ID_TAKEN_ELSEWHERE = 615  # the VAT number is registered by another Openapi account
 FISCAL_ID_ALREADY_YOURS = 614
@@ -22,8 +25,9 @@ EMAIL_TAKEN = 612
 
 
 class OpenapiSdiError(Exception):
-    def __init__(self, message: str, status: Optional[int] = None, code: Optional[int] = None):
+    def __init__(self, message: str, status: Optional[int] = None, code: Optional[int] = None, delivery_unknown: bool = False):
         super().__init__(message)
+        self.delivery_unknown = delivery_unknown  # the request may have been carried out despite the failure
         self.message = message
         self.status = status
         self.code = code
@@ -73,7 +77,9 @@ class OpenapiSdiClient:
             with httpx.Client(base_url=self._config.base_url, timeout=TIMEOUT_SECONDS, transport=self._transport) as http:
                 response = http.request(method, path, headers=headers, **kwargs)
         except httpx.HTTPError as exc:
-            raise OpenapiSdiError(f"Openapi is not reachable: {exc.__class__.__name__}") from exc
+            raise OpenapiSdiError(
+                f"Openapi is not reachable: {exc.__class__.__name__}", delivery_unknown=not isinstance(exc, _NEVER_SENT),
+            ) from exc
         try:
             body = response.json()
         except ValueError:
@@ -83,7 +89,9 @@ class OpenapiSdiClient:
         if response.is_success and body.get("success") is not False:
             return body.get("data")
         message = str(body.get("message") or f"Openapi answered HTTP {response.status_code}")
-        raise OpenapiSdiError(message, status=response.status_code, code=_code(body.get("error")))
+        raise OpenapiSdiError(
+            message, status=response.status_code, code=_code(body.get("error")), delivery_unknown=response.status_code >= 500,
+        )
 
     # ---- business registry (one-time setup of the store's VAT number) -----------------------------
     def get_business_registry(self, fiscal_id: str) -> Optional[BusinessRegistry]:
@@ -110,7 +118,7 @@ class OpenapiSdiClient:
         data = self._request("POST", "/invoices", content=xml, headers={"Content-Type": "application/xml"})
         uuid = str((data or {}).get("uuid") or "") if isinstance(data, dict) else ""
         if not uuid:
-            raise OpenapiSdiError("Openapi accepted the invoice without returning its uuid.", status=200)
+            raise OpenapiSdiError("Openapi accepted the invoice without returning its uuid.", status=200, delivery_unknown=True)
         return uuid
 
     def get_notifications(self, invoice_uuid: str) -> List[Dict[str, Any]]:

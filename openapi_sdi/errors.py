@@ -7,6 +7,22 @@ from .client import EMAIL_TAKEN, FISCAL_ID_ALREADY_YOURS, FISCAL_ID_TAKEN_ELSEWH
 INSUFFICIENT_CREDIT_STATUS = 402
 
 
+def seller_mismatch_message(configured: str, found: str) -> str:
+    """For an invoice whose seller is not the VAT number the plugin works with."""
+    return _(
+        "The invoice seller ({found}) is not the VAT number set for Openapi ({configured}): "
+        "check the plugin settings and the tax settings."
+    ).format(found=found, configured=configured)
+
+
+def unknown_delivery_message(filename: str) -> str:
+    """For a sending whose outcome is unknown: someone has to look it up on Openapi and confirm it."""
+    return _(
+        "Openapi may have received {filename} even though no confirmation arrived. "
+        "Check the invoices in the Openapi console, then confirm the outcome on the Invoices page."
+    ).format(filename=filename)
+
+
 def user_message(exc: OpenapiSdiError) -> str:
     """The translated message of an Openapi failure (Openapi's own text when nothing more specific applies)."""
     if exc.status is None:
