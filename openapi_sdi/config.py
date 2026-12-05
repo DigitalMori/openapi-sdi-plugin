@@ -16,11 +16,12 @@ PRODUCTION_URL = "https://sdi.openapi.it"
 SANDBOX_URL = "https://test.sdi.openapi.it"
 
 _TAX_SETTINGS_KEY = "tax"  # ZenShop core: app.services.tax.settings.SETTINGS_KEY
-_COUNTRY_PREFIX = re.compile(r"^[A-Z]{2}")
+# Only before the 11 digits of an Italian VAT number: a personal fiscal code starts with letters too.
+_COUNTRY_PREFIX = re.compile(r"^IT(?=[0-9]{11}$)")
 
 
 def fiscal_id_of(value: Any) -> str:
-    """Openapi's ``fiscal_id``: the VAT number without spaces and country prefix ("IT 0074..." -> "0074...")."""
+    """Openapi's ``fiscal_id``: without spaces; a VAT number loses its ``IT`` prefix ("IT 0074..." -> "0074...")."""
     text = re.sub(r"[\s.\-]", "", str(value or "")).upper()
     return _COUNTRY_PREFIX.sub("", text)
 

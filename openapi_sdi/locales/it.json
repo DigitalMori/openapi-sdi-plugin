@@ -33,5 +33,6 @@
   "VAT number registered on Openapi.": "Partita IVA registrata su Openapi.",
   "Not enough credit on Openapi: top up the account and try again.": "Credito Openapi insufficiente: ricarica il conto e riprova.",
   "Openapi SDI (sandbox)": "Openapi SDI (sandbox)",
-  "Openapi refused the request: {message}": "Openapi ha rifiutato la richiesta: {message}"
+  "Openapi refused the request: {message}": "Openapi ha rifiutato la richiesta: {message}",
+  "Openapi may have received {filename} even though no confirmation arrived. Check the invoices in the Openapi console, then confirm the outcome on the Invoices page.": "Openapi potrebbe aver ricevuto {filename} anche se non è arrivata conferma. Controlla le fatture nella console Openapi, poi conferma l'esito nella pagina Fatture."
 }

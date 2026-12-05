@@ -23,6 +23,7 @@ from tests.conftest import ADMIN_HEADERS
 
 API = settings.API_V1_STR
 PLUGIN_ID = "openapi_sdi"
+SANDBOX_ID = "openapi_sdi_sandbox"
 
 
 @pytest.fixture
@@ -77,6 +78,8 @@ def test_fiscal_id_defaults_to_the_store_vat_number_without_country():
     assert OpenapiSdiConfig.from_settings(store).fiscal_id == "00743110157"
     assert OpenapiSdiConfig.from_settings({**store, FISCAL_ID_KEY: "it12345678901"}).fiscal_id == "12345678901"
     assert fiscal_id_of(None) == ""
+    assert fiscal_id_of("rssmra80a01h501u") == "RSSMRA80A01H501U"  # a personal fiscal code is kept whole
+    assert fiscal_id_of("ITLMRA80A01H501U") == "ITLMRA80A01H501U"  # even when it starts with IT
 
 
 def test_token_is_encrypted_at_rest_and_masked(enabled, db_session):
@@ -96,7 +99,7 @@ def test_token_is_encrypted_at_rest_and_masked(enabled, db_session):
     assert {f["key"] for f in read["fields"]} == {TOKEN_KEY, SANDBOX_KEY, FISCAL_ID_KEY}
 
     from app.core.collaborators import einvoice_transmitters_for
-    assert [t.transmitter_id for t in einvoice_transmitters_for(db_session)] == [PLUGIN_ID]  # offered once configured
+    assert [t.transmitter_id for t in einvoice_transmitters_for(db_session)] == [SANDBOX_ID]  # offered once configured
 
 
 # ---- A3: HTTP client (httpx.MockTransport: no network) ---------------------------------------------
@@ -266,7 +269,7 @@ def test_page_is_served(enabled):
 
 # ---- B1: sending -------------------------------------------------------------------------------------
 from app.plugins.openapi_sdi.transmitter import IntermediaryError, OpenapiSdiTransmitter  # noqa: E402
-from app.services.einvoicing.interfaces import EInvoiceDocument  # noqa: E402
+from app.services.einvoicing.interfaces import EInvoiceDeliveryUnknownError, EInvoiceDocument, is_test_transmitter  # noqa: E402
 from tests.test_einvoicing import SELLER, _invoice, customer, product  # noqa: E402,F401  (fixtures)
 
 XML = b'<?xml version="1.0" encoding="UTF-8"?><p:FatturaElettronica versione="FPR12"/>'
@@ -298,7 +301,10 @@ def test_production_sends_to_the_production_host():
     transmitter, calls = _transmitter(lambda r: httpx.Response(200, json={"success": True, "data": {"uuid": "u"}}), sandbox=False)
     transmitter.send(DOCUMENT)
     assert str(calls[0].url) == f"{PRODUCTION_URL}/invoices"
-    assert transmitter.display_name == "Openapi SDI"
+    assert transmitter.display_name == "Openapi SDI" and transmitter.transmitter_id == PLUGIN_ID
+    assert not is_test_transmitter(transmitter)
+    sandbox = _transmitter(lambda r: httpx.Response(200))[0]
+    assert sandbox.transmitter_id == SANDBOX_ID and is_test_transmitter(sandbox)
 
 
 @pytest.mark.parametrize("status_code, body, expected", [
@@ -306,7 +312,6 @@ def test_production_sends_to_the_production_host():
     (400, {"success": False, "message": "codice_destinatario: This value should not be blank.", "error": 230}, "codice_destinatario"),
     (402, {"success": False, "message": "Insufficient Credit in Wallet", "error": 611}, "credit"),
     (401, {"success": False, "message": "Unauthorized"}, "access token"),
-    (200, {"success": True, "data": {}}, "uuid"),
 ])
 def test_send_failures_are_clear_errors(status_code, body, expected):
     transmitter, _ = _transmitter(lambda r: httpx.Response(status_code, json=body))
@@ -316,17 +321,43 @@ def test_send_failures_are_clear_errors(status_code, body, expected):
     assert err.value.status_code == 502
 
 
+@pytest.mark.parametrize("status_code, body", [(200, {"success": True, "data": {}}), (504, {})])
+def test_an_answer_without_a_verdict_leaves_the_outcome_unknown(status_code, body):
+    transmitter, _ = _transmitter(lambda r: httpx.Response(status_code, json=body))
+    with pytest.raises(EInvoiceDeliveryUnknownError, match="may have received"):
+        transmitter.send(DOCUMENT)
+
+
+def _raising(error):
+    def handler(request):
+        raise error("boom", request=request)
+
+    return handler
+
+
+@pytest.mark.parametrize("error, unknown", [
+    (httpx.ReadTimeout, True), (httpx.RemoteProtocolError, True), (httpx.ConnectError, False), (httpx.ConnectTimeout, False),
+])
+def test_a_lost_answer_asks_to_check_before_sending_again(error, unknown):
+    transmitter, _ = _transmitter(_raising(error))
+    with pytest.raises(EInvoiceDeliveryUnknownError if unknown else IntermediaryError) as err:
+        transmitter.send(DOCUMENT)
+    assert ("may have received" in str(err.value)) is unknown
+    assert (DOCUMENT.filename in str(err.value)) is unknown
+
+
 @pytest.fixture
 def openapi_transmitter(monkeypatch):
-    """The core sends through the Openapi transmitter, whose answers come from ``state.handler``."""
+    """The core sends through the Openapi transmitters, whose answers come from ``state.handler``."""
     import app.core.collaborators as collaborators
 
     class State:
         handler = staticmethod(lambda r: httpx.Response(200, json={"success": True, "data": {"uuid": INVOICE_UUID}}))
 
-    transmitter, calls = _transmitter(lambda r: State.handler(r))
+    sandbox, calls = _transmitter(lambda r: State.handler(r))
+    production, _ = _transmitter(lambda r: State.handler(r), sandbox=False)
     State.calls = calls
-    monkeypatch.setattr(collaborators, "einvoice_transmitters_for", lambda session: [transmitter])
+    monkeypatch.setattr(collaborators, "einvoice_transmitters_for", lambda session: [sandbox, production])
     return State
 
 
@@ -335,7 +366,7 @@ def seller():
     admin = TestClient(app, headers=ADMIN_HEADERS)
     res = admin.put(f"{API}/settings", json={
         "store_name": "ZenShop", "tax_settings": {"store_vat_number": "00743110157"},
-        "einvoice_settings": {**SELLER, "transmitter": PLUGIN_ID},
+        "einvoice_settings": {**SELLER, "transmitter": SANDBOX_ID},
     })
     assert res.status_code == 200, res.text
     return admin
@@ -346,7 +377,7 @@ def test_core_sends_the_invoice_through_openapi(openapi_transmitter, seller, cus
     res = seller.post(f"{API}/invoices/{invoice['id']}/einvoice/send")
     assert res.status_code == 200, res.text
     [transmission] = res.json()
-    assert transmission["transmitter"] == PLUGIN_ID and transmission["transmission_id"] == INVOICE_UUID
+    assert transmission["transmitter"] == SANDBOX_ID and transmission["transmission_id"] == INVOICE_UUID
     assert transmission["status"] == "sent"
     assert b"<FatturaElettronicaHeader>" in openapi_transmitter.calls[-1].content  # the XML ZenShop built
 
@@ -358,6 +389,41 @@ def test_a_refused_invoice_is_not_recorded_as_sent(openapi_transmitter, seller, 
     assert res.status_code == 502 and "Parsing error" in res.text
     assert seller.get(f"{API}/invoices/{invoice['id']}/einvoice/transmissions").json() == []
     assert seller.get(f"{API}/invoices/{invoice['id']}").json()["status"] != "sent"
+
+
+def _use(admin, transmitter_id):
+    res = admin.put(f"{API}/settings", json={"store_name": "ZenShop", "einvoice_settings": {**SELLER, "transmitter": transmitter_id}})
+    assert res.status_code == 200, res.text
+
+
+def test_a_sandbox_sending_does_not_block_the_real_one(openapi_transmitter, seller, customer, product):
+    invoice = _invoice(seller, customer, product)
+    url = f"{API}/invoices/{invoice['id']}"
+    res = seller.post(f"{url}/einvoice/send")
+    assert res.status_code == 200 and res.json()[0]["is_test"] is True, res.text
+    assert seller.get(url).json()["status"] != "sent"
+
+    _use(seller, PLUGIN_ID)
+    openapi_transmitter.handler = staticmethod(lambda r: httpx.Response(200, json={"success": True, "data": {"uuid": "uuid-real"}}))
+    res = seller.post(f"{url}/einvoice/send")
+    assert res.status_code == 200, res.text
+    assert seller.get(url).json()["status"] == "sent"
+
+
+def test_a_lost_answer_is_recorded_until_confirmed(openapi_transmitter, seller, customer, product):
+    _use(seller, PLUGIN_ID)
+    openapi_transmitter.handler = staticmethod(_raising(httpx.ReadTimeout))
+    invoice = _invoice(seller, customer, product)
+    url = f"{API}/invoices/{invoice['id']}/einvoice"
+    res = seller.post(f"{url}/send")
+    assert res.status_code == 200, res.text
+    [row] = res.json()
+    assert row["status"] == "uncertain" and row["filename"] in row["message"]
+    assert seller.post(f"{url}/send").status_code != 200  # blocked until someone checks on Openapi
+
+    res = seller.post(f"{url}/transmissions/{row['id']}/outcome", json={"received": True, "transmission_id": "uuid-found"})
+    assert res.status_code == 200, res.text
+    assert res.json()[0]["status"] == "sent" and res.json()[0]["transmission_id"] == "uuid-found"
 
 
 # ---- B2: receipts ------------------------------------------------------------------------------------
@@ -403,6 +469,37 @@ def test_fetch_receipts_stops_when_the_token_is_refused():
     with pytest.raises(IntermediaryError, match="access token"):
         transmitter.fetch_receipts(["u1", "u2"])
     assert len(calls) == 1
+
+
+def _by_file(answers):
+    def handler(request):
+        answer = answers[request.url.path.rsplit("/", 1)[-1]]
+        if isinstance(answer, type):
+            raise answer("boom", request=request)
+        return answer
+
+    return handler
+
+
+def test_a_timeout_on_one_file_does_not_block_the_others():
+    transmitter, calls = _transmitter(_by_file({"u1": httpx.ReadTimeout, "u2": _answer(_notification("RC"))}))
+    assert [r.transmission_id for r in transmitter.fetch_receipts(["u1", "u2"])] == ["u2"]
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize("failure", [httpx.ConnectError, httpx.Response(401, json={"success": False})])
+def test_receipts_already_read_survive_a_later_stop(failure):
+    transmitter, calls = _transmitter(_by_file({"u1": _answer(_notification("RC")), "u2": failure, "u3": _answer()}))
+    assert [r.transmission_id for r in transmitter.fetch_receipts(["u1", "u2", "u3"])] == ["u1"]
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize("files, asked", [(1, 1), (5, 3)])
+def test_no_answer_at_all_is_an_error(files, asked):
+    transmitter, calls = _transmitter(_raising(httpx.ReadTimeout))
+    with pytest.raises(IntermediaryError, match="not reachable"):
+        transmitter.fetch_receipts([f"u{n}" for n in range(files)])
+    assert len(calls) == asked
 
 
 def test_core_applies_delivery_and_rejection(openapi_transmitter, seller, customer, product):

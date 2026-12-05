@@ -8,7 +8,7 @@ ZenShop genera e valida l'XML; il plugin collega solo l'intermediario (`PluginEI
 
 ## Requisiti
 
-- ZenShop con la fatturazione elettronica (schema FatturaPA 1.2.4) e la firma `fetch_receipts(transmission_ids)` dell'interfaccia `IEInvoiceTransmitter`.
+- ZenShop con la fatturazione elettronica (schema FatturaPA 1.2.4) e, nell'interfaccia dell'intermediario, la firma `fetch_receipts(transmission_ids)`, l'errore `EInvoiceDeliveryUnknownError` (invio dall'esito incerto) e la proprietà `is_test` (intermediario di prova). Con un ZenShop precedente il plugin non si carica.
 - Un account Openapi.it con credito e un token per l'API SDI.
 
 ## Installazione
@@ -31,7 +31,7 @@ ZenShop genera e valida l'XML; il plugin collega solo l'intermediario (`PluginEI
    |---|---|
    | Token di accesso Openapi | Il token del punto 1. ZenShop lo salva cifrato e lo mostra mascherato. |
    | Sandbox | Acceso di default: usa `test.sdi.openapi.it` e niente arriva al vero SdI. Spegnilo solo per la produzione. |
-   | Partita IVA su Openapi | Facoltativa. Vuota: la partita IVA del negozio delle impostazioni fiscali, senza prefisso `IT`. |
+   | Partita IVA su Openapi | Facoltativa. Vuota: la partita IVA del negozio delle impostazioni fiscali, senza prefisso `IT`. Si può indicare anche un codice fiscale, che resta intero. |
 
 3. **Registrazione della partita IVA** (una volta sola). Apri la pagina **Openapi SDI** nella sidebar e premi **Registra la partita IVA**. Ragione sociale ed email sono già compilate con i dati di fatturazione elettronica e l'email del negozio. La partita IVA viene registrata senza firma digitale e senza conservazione a norma, che dal 2027 costa 30 € l'anno per partita IVA.
 4. **Intermediario.** In **Impostazioni** > **Fatturazione elettronica** scegli **Openapi SDI** come intermediario.
@@ -40,7 +40,9 @@ ZenShop genera e valida l'XML; il plugin collega solo l'intermediario (`PluginEI
 
 ZenShop scarica le ricevute dello SdI (RC consegnata, NS scartata, MC mancata consegna…) ogni 30 minuti, solo per le fatture ancora in attesa di esito. L'intervallo si cambia con `EINVOICE_RECEIPTS_INTERVAL_SECONDS` nel `.env` di ZenShop (`0` = solo a mano, con il pulsante della pagina **Fatture**). Una fattura scartata mostra gli errori dello SdI e si può correggere e inviare di nuovo.
 
-Sandbox e produzione hanno registrazioni separate: dopo il passaggio in produzione bisogna registrare di nuovo la partita IVA.
+Sandbox e produzione hanno registrazioni separate: dopo il passaggio in produzione bisogna registrare di nuovo la partita IVA e scegliere **Openapi SDI** come intermediario (in sandbox è **Openapi SDI (sandbox)**, con id `openapi_sdi_sandbox`). Le ricevute delle prove non vengono cercate in produzione.
+
+Il plugin in sandbox si dichiara intermediario di prova (`is_test`): i suoi invii non segnano la fattura come inviata e non bloccano quello vero in produzione.
 
 ### Prova in sandbox
 
@@ -64,6 +66,7 @@ Da verificare in questa prova: se Openapi mantiene il `ProgressivoInvio` e l'`Id
 |---|---|
 | Partita IVA già registrata da un altro account Openapi | Errore 615: la partita IVA è legata a un altro account. Va liberata da lì o tramite il supporto Openapi. |
 | Openapi ha rifiutato il token di accesso | Token scaduto, sbagliato o senza gli scope SDI dell'ambiente scelto. |
+| Openapi potrebbe aver ricevuto il file | Risposta persa, errore del server o senza uuid. ZenShop registra l'invio come **Esito incerto** e blocca il reinvio. Controlla nella console Openapi, poi nella pagina **Fatture** conferma: se il file è arrivato inserisci il suo uuid, altrimenti puoi reinviare. |
 | Openapi non è raggiungibile | Rete o servizio Openapi momentaneamente non disponibili. |
 
 ## API del plugin
