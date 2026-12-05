@@ -67,6 +67,7 @@ Da verificare in questa prova: se Openapi mantiene il `ProgressivoInvio` e l'`Id
 | Partita IVA già registrata da un altro account Openapi | Errore 615: la partita IVA è legata a un altro account. Va liberata da lì o tramite il supporto Openapi. |
 | Openapi ha rifiutato il token di accesso | Token scaduto, sbagliato o senza gli scope SDI dell'ambiente scelto. |
 | Openapi potrebbe aver ricevuto il file | Risposta persa, errore del server o senza uuid. ZenShop registra l'invio come **Esito incerto** e blocca il reinvio. Controlla nella console Openapi, poi nella pagina **Fatture** conferma: se il file è arrivato inserisci il suo uuid, altrimenti puoi reinviare. |
+| Openapi SDI invia solo fatture elettroniche italiane | Il venditore non è italiano (es. Germania, Francia, Spagna) o il documento non è un FatturaPA FPR12. L'invio non parte. |
 | Il venditore della fattura non è la partita IVA impostata per Openapi | La partita IVA delle impostazioni del plugin è diversa da quella della fattura. L'invio non parte. |
 | Openapi non è raggiungibile | Rete o servizio Openapi momentaneamente non disponibili. |
 

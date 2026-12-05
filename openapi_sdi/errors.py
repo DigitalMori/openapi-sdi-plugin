@@ -7,6 +7,13 @@ from .client import EMAIL_TAKEN, FISCAL_ID_ALREADY_YOURS, FISCAL_ID_TAKEN_ELSEWH
 INSUFFICIENT_CREDIT_STATUS = 402
 
 
+def unsupported_format_message(format_id: str) -> str:
+    """For a document that is not an Italian FatturaPA."""
+    return _(
+        "Openapi SDI sends only Italian electronic invoices (FatturaPA): this document is in the {format_id} format."
+    ).format(format_id=format_id)
+
+
 def seller_mismatch_message(configured: str, found: str) -> str:
     """For an invoice whose seller is not the VAT number the plugin works with."""
     return _(

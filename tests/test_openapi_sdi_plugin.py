@@ -437,6 +437,15 @@ def test_core_records_a_seller_mismatch_as_not_sent(monkeypatch, seller, custome
     assert attempt["status"] == "not_sent" and calls == []
 
 
+@pytest.mark.parametrize("format_id", ["EN16931-DE", "EN16931-FR", "FPA12"])
+def test_other_formats_are_refused_before_calling_openapi(format_id):
+    transmitter, calls = _transmitter(lambda r: httpx.Response(200, json={"success": True, "data": {"uuid": "u"}}))
+    document = EInvoiceDocument(filename="x.xml", content=b"<Invoice/>", format_id=format_id)
+    with pytest.raises(IntermediaryError, match=format_id):
+        transmitter.send(document)
+    assert calls == []
+
+
 def _use(admin, transmitter_id):
     res = admin.put(f"{API}/settings", json={"store_name": "ZenShop", "einvoice_settings": {**SELLER, "transmitter": transmitter_id}})
     assert res.status_code == 200, res.text

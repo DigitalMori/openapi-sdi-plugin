@@ -18,7 +18,7 @@ from app.services.einvoicing.interfaces import (
 
 from .client import OpenapiSdiClient, OpenapiSdiError
 from .config import OpenapiSdiConfig
-from .errors import seller_mismatch_message, unknown_delivery_message, user_message
+from .errors import seller_mismatch_message, unknown_delivery_message, unsupported_format_message, user_message
 from .notifications import receipt_of
 from .seller import seller_fiscal_ids
 
@@ -29,6 +29,8 @@ TRANSMITTER_ID = "openapi_sdi"
 SANDBOX_TRANSMITTER_ID = "openapi_sdi_sandbox"
 # After this many files in a row without an answer, the others are left to the next run.
 MAX_UNANSWERED = 3
+# The only format the exchange system gets from this plugin: FatturaPA between private parties.
+SUPPORTED_FORMATS = ("FPR12",)
 
 
 class IntermediaryError(BusinessRuleViolationError):
@@ -55,6 +57,12 @@ class OpenapiSdiTransmitter:
     def display_name(self) -> str:
         return _("Openapi SDI (sandbox)") if self._config.sandbox else _("Openapi SDI")
 
+    @staticmethod
+    def _check_format(document: EInvoiceDocument) -> None:
+        """Refuse the documents of other countries (e.g. EN 16931 UBL): nothing leaves."""
+        if document.format_id not in SUPPORTED_FORMATS:
+            raise IntermediaryError(unsupported_format_message(document.format_id))
+
     def _check_seller(self, document: EInvoiceDocument) -> None:
         """Refuse a file of a seller other than the configured ``fiscal_id`` (nothing leaves)."""
         configured, found = self._config.fiscal_id, seller_fiscal_ids(document.content)
@@ -62,6 +70,7 @@ class OpenapiSdiTransmitter:
             raise IntermediaryError(seller_mismatch_message(configured, ", ".join(sorted(found))))
 
     def send(self, document: EInvoiceDocument) -> TransmissionResult:
+        self._check_format(document)
         self._check_seller(document)
         try:
             uuid = self._client.send_invoice(document.content)

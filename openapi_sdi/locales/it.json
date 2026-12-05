@@ -34,6 +34,7 @@
   "Not enough credit on Openapi: top up the account and try again.": "Credito Openapi insufficiente: ricarica il conto e riprova.",
   "Openapi SDI (sandbox)": "Openapi SDI (sandbox)",
   "Openapi refused the request: {message}": "Openapi ha rifiutato la richiesta: {message}",
+  "Openapi SDI sends only Italian electronic invoices (FatturaPA): this document is in the {format_id} format.": "Openapi SDI invia solo fatture elettroniche italiane (FatturaPA): questo documento è in formato {format_id}.",
   "The invoice seller ({found}) is not the VAT number set for Openapi ({configured}): check the plugin settings and the tax settings.": "Il venditore della fattura ({found}) non è la partita IVA impostata per Openapi ({configured}): controlla le impostazioni del plugin e quelle fiscali.",
   "Openapi may have received {filename} even though no confirmation arrived. Check the invoices in the Openapi console, then confirm the outcome on the Invoices page.": "Openapi potrebbe aver ricevuto {filename} anche se non è arrivata conferma. Controlla le fatture nella console Openapi, poi conferma l'esito nella pagina Fatture."
 }
