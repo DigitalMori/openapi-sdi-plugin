@@ -398,6 +398,45 @@ def test_a_refused_invoice_is_not_recorded_as_sent(openapi_transmitter, seller, 
     assert second["status"] == "sent" and second["filename"] != first["filename"]
 
 
+def _document(seller_xml: str) -> EInvoiceDocument:
+    xml = (
+        '<p:FatturaElettronica xmlns:p="urn:x" versione="FPR12"><FatturaElettronicaHeader><CedentePrestatore>'
+        f"<DatiAnagrafici>{seller_xml}</DatiAnagrafici></CedentePrestatore></FatturaElettronicaHeader></p:FatturaElettronica>"
+    )
+    return EInvoiceDocument(filename="IT00743110157_00001.xml", content=xml.encode(), format_id="FPR12")
+
+
+@pytest.mark.parametrize("seller_xml", [
+    "<IdFiscaleIVA><IdPaese>IT</IdPaese><IdCodice>00743110157</IdCodice></IdFiscaleIVA>",
+    "<IdFiscaleIVA><IdPaese>IT</IdPaese><IdCodice>12345678901</IdCodice></IdFiscaleIVA><CodiceFiscale>00743110157</CodiceFiscale>",
+])
+def test_the_configured_seller_is_sent(seller_xml):
+    transmitter, calls = _transmitter(lambda r: httpx.Response(200, json={"success": True, "data": {"uuid": "u"}}))
+    assert transmitter.send(_document(seller_xml)).transmission_id == "u" and len(calls) == 1
+
+
+def test_another_seller_is_refused_before_calling_openapi():
+    transmitter, calls = _transmitter(lambda r: httpx.Response(200, json={"success": True, "data": {"uuid": "u"}}))
+    with pytest.raises(IntermediaryError, match="12345678901"):
+        transmitter.send(_document("<IdFiscaleIVA><IdPaese>IT</IdPaese><IdCodice>12345678901</IdCodice></IdFiscaleIVA>"))
+    assert calls == []
+
+
+def test_core_records_a_seller_mismatch_as_not_sent(monkeypatch, seller, customer, product):
+    import app.core.collaborators as collaborators
+
+    calls = []
+    config = OpenapiSdiConfig(token="tok-test", sandbox=True, fiscal_id="12345678901")  # not the store's seller
+    other = OpenapiSdiTransmitter(config, OpenapiSdiClient(config, transport=httpx.MockTransport(calls.append)))
+    monkeypatch.setattr(collaborators, "einvoice_transmitters_for", lambda session: [other])
+    invoice = _invoice(seller, customer, product)
+    url = f"{API}/invoices/{invoice['id']}"
+    res = seller.post(f"{url}/einvoice/send")
+    assert res.status_code == 502 and "00743110157" in res.text, res.text
+    [attempt] = seller.get(f"{url}/einvoice/transmissions").json()
+    assert attempt["status"] == "not_sent" and calls == []
+
+
 def _use(admin, transmitter_id):
     res = admin.put(f"{API}/settings", json={"store_name": "ZenShop", "einvoice_settings": {**SELLER, "transmitter": transmitter_id}})
     assert res.status_code == 200, res.text

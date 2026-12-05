@@ -4,7 +4,7 @@ Invia le fatture elettroniche (FatturaPA) di ZenShop al Sistema di Interscambio 
 
 ZenShop genera e valida l'XML; il plugin collega solo l'intermediario (`PluginEInvoiceTransmitterProvider` del core).
 
-> **Versione 1.0.0.** Impostazioni, registrazione della partita IVA, invio delle fatture e ricevute, provati con risposte HTTP simulate. **Non ancora provato contro la sandbox Openapi**: fallo prima di usarlo in produzione (vedi *Prova in sandbox*).
+> **Versione 1.1.0.** Impostazioni, registrazione della partita IVA, invio delle fatture e ricevute, provati con risposte HTTP simulate. **Non ancora provato contro la sandbox Openapi**: fallo prima di usarlo in produzione (vedi *Prova in sandbox*).
 
 ## Requisiti
 
@@ -67,6 +67,7 @@ Da verificare in questa prova: se Openapi mantiene il `ProgressivoInvio` e l'`Id
 | Partita IVA già registrata da un altro account Openapi | Errore 615: la partita IVA è legata a un altro account. Va liberata da lì o tramite il supporto Openapi. |
 | Openapi ha rifiutato il token di accesso | Token scaduto, sbagliato o senza gli scope SDI dell'ambiente scelto. |
 | Openapi potrebbe aver ricevuto il file | Risposta persa, errore del server o senza uuid. ZenShop registra l'invio come **Esito incerto** e blocca il reinvio. Controlla nella console Openapi, poi nella pagina **Fatture** conferma: se il file è arrivato inserisci il suo uuid, altrimenti puoi reinviare. |
+| Il venditore della fattura non è la partita IVA impostata per Openapi | La partita IVA delle impostazioni del plugin è diversa da quella della fattura. L'invio non parte. |
 | Openapi non è raggiungibile | Rete o servizio Openapi momentaneamente non disponibili. |
 
 ## API del plugin
@@ -86,6 +87,7 @@ Sotto `/api/v1/plugins/openapi_sdi`, permesso `settings:manage`:
 | `openapi_sdi/registration.py` | Casi d'uso: stato e registrazione della partita IVA |
 | `openapi_sdi/router.py` | Adattatore HTTP del plugin |
 | `openapi_sdi/transmitter.py` | Intermediario per il core (`IEInvoiceTransmitter`): invio e ricevute |
+| `openapi_sdi/seller.py` | Lettura del venditore dall'XML, per il controllo della partita IVA |
 | `openapi_sdi/notifications.py` | Notifiche SdI di Openapi convertite in ricevute ZenShop |
 | `openapi_sdi/errors.py` | Messaggi degli errori Openapi |
 | `openapi_sdi/templates/connection.jinja2` | Pagina del back office |

@@ -21,7 +21,7 @@ PERMISSION = "settings:manage"  # the same people who configure the store
 class OpenapiSdiPlugin(BasePlugin):
     id = PLUGIN_ID
     name = "Openapi SDI"
-    version = "1.0.0"
+    version = "1.1.0"
     description = "Sends electronic invoices to the Italian exchange system (SdI) through Openapi.it."
     author = "ZenShop Core Team"
 

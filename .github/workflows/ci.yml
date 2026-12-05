@@ -61,3 +61,7 @@ jobs:
       - name: Run the plugin tests with the core fixtures
         working-directory: core
         run: python -m pytest -q -p tests.conftest ../plugin/tests
+
+      - name: Check the plugin translations
+        working-directory: core
+        run: python -m pytest -q "tests/test_plugin_catalogs.py::test_plugin_translates_all_its_messages[it-openapi_sdi]"

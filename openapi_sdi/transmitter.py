@@ -18,8 +18,9 @@ from app.services.einvoicing.interfaces import (
 
 from .client import OpenapiSdiClient, OpenapiSdiError
 from .config import OpenapiSdiConfig
-from .errors import unknown_delivery_message, user_message
+from .errors import seller_mismatch_message, unknown_delivery_message, user_message
 from .notifications import receipt_of
+from .seller import seller_fiscal_ids
 
 logger = logging.getLogger(__name__)
 
@@ -54,7 +55,14 @@ class OpenapiSdiTransmitter:
     def display_name(self) -> str:
         return _("Openapi SDI (sandbox)") if self._config.sandbox else _("Openapi SDI")
 
+    def _check_seller(self, document: EInvoiceDocument) -> None:
+        """Refuse a file of a seller other than the configured ``fiscal_id`` (nothing leaves)."""
+        configured, found = self._config.fiscal_id, seller_fiscal_ids(document.content)
+        if configured and found and configured not in found:
+            raise IntermediaryError(seller_mismatch_message(configured, ", ".join(sorted(found))))
+
     def send(self, document: EInvoiceDocument) -> TransmissionResult:
+        self._check_seller(document)
         try:
             uuid = self._client.send_invoice(document.content)
         except OpenapiSdiError as exc:
